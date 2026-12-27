@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search Console Gaps</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 32px 16px; }
+  h1 { margin: 0; }
+  code { overflow-wrap: anywhere; }
+  #filters { display: flex; flex-wrap: wrap; gap: 16px; margin: 24px 0; }
+  #filters label { display: grid; font-size: 14px; }
+  input, button { font: inherit; padding: 6px 10px; }
+  input[type=number] { width: 120px; }
+  input[type=file] { max-width: 100%; box-sizing: border-box; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid #8886; vertical-align: top; }
+  .n { text-align: right; font-variant-numeric: tabular-nums; }
+  #error { color: #d33; }
+  #scroll { overflow-x: auto; }
+</style>
+<h1>Search Console Gaps</h1>
+<p>Find long searches that Google shows your site for, but people rarely click.</p>
+<ol>
+  <li>In Search Console, open Performance, then add a filter: Query, Custom (regex). Paste <code id="regex"></code></li>
+  <li>Export as CSV, unzip it, and choose Queries.csv here.</li>
+</ol>
+<p><input id="file" type="file" accept=".csv,.tsv" aria-label="Queries.csv"> <button id="sample">Try a sample</button></p>
+<p>Your file is read in this browser and never uploaded.</p>
+<div id="filters">
+  <label>Minimum words <input id="minWords" type="number" min="1" value="8"></label>
+  <label>Minimum impressions <input id="minImpressions" type="number" min="0" value="50"></label>
+  <label>Maximum CTR % <input id="maxCtr" type="number" min="0" step="0.5" value="2"></label>
+</div>
+<p id="error" role="alert"></p>
+<div id="result" hidden>
+  <p><strong id="summary"></strong> <button id="download">Download list</button></p>
+  <p id="limit" hidden>Exports stop at 1,000 rows. Add the filter in step 1 so long searches are not cut off.</p>
+  <div id="scroll"><table>
+    <thead><tr><th>Search<th class="n">Impressions<th class="n">Clicks<th class="n">CTR<th class="n">Position<th>Next step</thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+</div>
+<script src="gaps.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const SAMPLE = `Top queries,Clicks,Impressions,CTR,Position
+how much does a dental implant cost without insurance in austin,14,1930,0.73%,6.2
+is it better to get a root canal or pull the tooth,9,1410,0.64%,14.8
+"what does ""deep cleaning"" mean, and do i really need it",3,900,0.33%,4
+dentist austin,400,9000,4.44%,3.1`;
+  let rows = null, gaps = [];
+
+  function draw() {
+    const minWords = Math.max(1, Math.floor($("minWords").valueAsNumber) || 1);
+    $("regex").textContent = Gaps.longQueryRegex(minWords);
+    $("result").hidden = !rows;
+    if (!rows) return;
+    gaps = Gaps.findGaps(rows, {
+      minWords,
+      minImpressions: $("minImpressions").valueAsNumber || 0,
+      maxCtr: ($("maxCtr").valueAsNumber || 0) / 100,
+    });
+    $("summary").textContent = `${gaps.length} to fix, out of ${rows.length} searches`;
+    $("download").hidden = !gaps.length;
+    $("limit").hidden = rows.length < 1000;
+    $("rows").replaceChildren(...gaps.map((g) => {
+      const tr = document.createElement("tr");
+      const cells = [g.query, g.impressions.toLocaleString(), g.clicks.toLocaleString(),
+        (g.ctr * 100).toFixed(1) + "%", g.position?.toFixed(1) ?? "", Gaps.FIX[g.fix]];
+      cells.forEach((text, i) => {
+        const td = tr.insertCell();
+        td.textContent = text;
+        if (i > 0 && i < 5) td.className = "n";
+      });
+      return tr;
+    }));
+  }
+
+  function load(text) {
+    $("error").textContent = "";
+    try { rows = Gaps.readExport(text); }
+    catch (e) { rows = null; $("error").textContent = e.message; }
+    draw();
+  }
+
+  $("file").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (file) load(await file.text());
+  };
+  $("sample").onclick = () => { $("file").value = ""; load(SAMPLE); };
+  $("filters").oninput = draw;
+  $("download").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\uFEFF" + Gaps.toCsv(gaps)], { type: "text/csv" }));
+    a.download = "search-console-gaps.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  draw();
+</script>
+</html>
